@@ -13,6 +13,8 @@
  *          the chrome is gone and the tokens are forced light.
  * Part 5 — the real `LineupViewPage`, server-rendered: the page a leader opens
  *          carries the set they placed, and the key controls are on it.
+ * Part 6 — the text export: the same song runs, stanza breaks, and chord layout
+ *          whether the reader opens the lineup or a shared link.
  */
 import fs from 'node:fs';
 import os from 'node:os';
@@ -789,25 +791,17 @@ console.log('\n5. The preview page, actually rendered');
     chordsIn(blocks[1]),
   );
 
-  // The panel is open when the page loads, so the pickers are already there.
-  const open = render({ store: storeFor(placed, [grace, blessed]), route: { id: 'L1' } });
   check(
-    'the key controls are on the page without a tap to reveal them',
-    keyPickersOf(open).length > 0,
+    'the key panel is on the page for the owner but starts collapsed',
+    html.includes('running-order-head') && keyPickersOf(html).length === 0,
   );
-  // Hook 5 of the page is `orderOpen`; putting it away must still hide the rows.
-  const shut = render({
+  // `orderOpen` is hook 6, after the reader-only per-section offsets.
+  const orderOpenHooks = { 6: true };
+  const open = render({
     store: storeFor(placed, [grace, blessed]),
     route: { id: 'L1' },
-    hooks: { 5: false },
+    hooks: orderOpenHooks,
   });
-  check(
-    'and putting the panel away takes the pickers with it',
-    shut.includes('running-order-head') && keyPickersOf(shut).length === 0,
-    `${keyPickersOf(shut).length}`,
-  );
-
-  check('the panel is on the page for the owner', open.includes('running-order-head'));
   check(
     'a whole-song picker is offered for every song in the set',
     keyPickersOf(open)
@@ -852,7 +846,7 @@ console.log('\n5. The preview page, actually rendered');
     id, songId: 'w', partId, partLabel: label, lyrics, key, songTitle: 'How Great',
   });
   const bareStore = (items) => storeFor(items, [wordOnly]);
-  const bareHooks = { route: { id: 'L1' } };
+  const bareHooks = { route: { id: 'L1' }, hooks: orderOpenHooks };
 
   const noChords = render({
     store: bareStore([
@@ -1048,6 +1042,104 @@ console.log('\n5b. The builder: grouped runs, the key as a chip, per-slot action
   check(
     'and the whole-song hint replaces the per-part one',
     /Every part of Grace in this set will play in the key you pick\./.test(at({ 14: 1, 18: 'song' })),
+  );
+}
+
+/* --------------------------------------------- part 6: the plain-text sheet */
+
+console.log('\n6. The text export follows the print sheet');
+{
+  const { formatLineupText } = await loadTs('src/lib/lineupSheet.ts');
+  const verse = mkPart('a1', 'Verse 1', '[G]Amazing [D]grace\r\nHow sweet the sound\r\n\r\n[Bridge] Sing on');
+  const chorus = mkPart('a2', 'Chorus', '[C]We sing [G]on');
+  const intro = mkPart('a3', 'Intro', '[G][D/F#]  [Em7]\n| G    D/F# |');
+  const grace = { ...mkSong('a', 'Amazing Grace', [verse, chorus, intro]), key: 'G' };
+  const selah = mkSong('b', 'Selah', [mkPart('b1', 'Part', 'Still we sing')]);
+  const placed = [
+    [grace, verse], [grace, chorus], [grace, chorus], [selah, selah.parts[0]], [grace, intro],
+  ];
+  const lineup = mkLineup(placed.map(([song, part], i) => ({
+    id: `s${i}`, songId: song.id, partId: part.id, key: song.key ? 'D' : '',
+  })));
+  const blocks = lineupSequenceBlocks(lineup, [grace, selah]);
+  const sharedBlocks = sharedSequenceBlocks(placed.map(([song, part]) => ({
+    songTitle: song.title,
+    partLabel: part.label,
+    lyrics: part.lyrics,
+    songKey: song.key,
+    playKey: song.key ? 'D' : '',
+  })));
+  const options = {
+    subtitle: 'Hope · Sunday team',
+    showChords: true,
+    offset: 2,
+    // An explicit offset of 0 keeps just the first chorus in the lineup's key.
+    sectionOffsets: new Map([[blocks[0].sections[1].key, 0]]),
+  };
+
+  const text = formatLineupText(lineup.name, blocks, options);
+  const expected = [
+    'Sunday',
+    'Hope · Sunday team',
+    '',
+    '1. Amazing Grace — key of E',
+    '',
+    'VERSE 1',
+    'E       B',
+    'Amazing grace',
+    'How sweet the sound',
+    '',
+    '[Bridge] Sing on',
+    '',
+    'CHORUS — key of D',
+    'G       D',
+    'We sing on',
+    '',
+    'CHORUS',
+    'A       E',
+    'We sing on',
+    '',
+    '2. Selah',
+    '',
+    'Still we sing',
+    '',
+    '3. Amazing Grace — key of E',
+    '',
+    'INTRO',
+    'E B/D#  C#m7',
+    '| E    B/D# |',
+    '',
+  ].join('\n');
+  check(
+    'numbered song runs, repeated parts, labels and keys match the print layout',
+    text === expected,
+    JSON.stringify(text),
+  );
+  check(
+    'a shared lineup uses the same layout and chord positions',
+    formatLineupText(lineup.name, sharedBlocks, options) === expected,
+  );
+
+  const words = formatLineupText(lineup.name, blocks, { ...options, showChords: false });
+  check(
+    'exporting with chords off keeps the words and stanza breaks without chord rows',
+    words.includes('VERSE 1\nAmazing grace\nHow sweet the sound\n\n[Bridge] Sing on') &&
+      words.includes('CHORUS\nWe sing on') && !words.includes('C#m7'),
+    JSON.stringify(words),
+  );
+  check(
+    'a chord-only part with chords off has the same empty lyric message as print',
+    words.endsWith('INTRO\nNo lyrics available for this part.\n'),
+  );
+
+  const crowded = sharedSequenceBlocks([
+    { songTitle: 'Amen', partLabel: 'Part', lyrics: '[Cmaj7]Oh [F][G]yes[D]' },
+  ]);
+  const tight = formatLineupText('Sunday', crowded, { ...options, offset: 0, sectionOffsets: new Map() });
+  check(
+    'close and trailing chords remain separate and aligned above their lyric runs',
+    tight.endsWith('Cmaj7 F G  D\nOh      yes\n'),
+    JSON.stringify(tight),
   );
 }
 
