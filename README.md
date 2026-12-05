@@ -47,6 +47,9 @@ theme leads the runner-up.
 - A guard rail enforces the brief: **at least 2 parts from at least 2 songs, including one fast and
   one slow track.** The counter row shows fast/slow/song totals live.
 - Saving opens a read-only lineup page: the sequence in order, with the full lyrics of each part.
+- **Export as text** downloads a `.txt` version of the print lineup, with the same song order,
+  section labels, and current key settings. When chords are on, they align above the lyrics in a
+  monospace editor.
 
 ### 0. Accounts
 

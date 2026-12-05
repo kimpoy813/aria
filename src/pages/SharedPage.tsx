@@ -7,6 +7,7 @@ import { Button, Empty, Icon, IconButton, type ToastTone } from '../components/u
 import { api } from '../lib/api';
 import { hasChords, stripChords } from '../lib/chords';
 import { applyReaderOffset, displayKey } from '../lib/chordView';
+import { builtKeyOf, downloadLineupText, formatLineupText, sectionLabelOf } from '../lib/lineupSheet';
 import { sharedSequenceBlocks } from '../lib/lru';
 import { useStore } from '../lib/store';
 import type { SharedLineup } from '../lib/types';
@@ -64,10 +65,6 @@ export function SharedPage() {
     [lineup],
   );
 
-  /** The key a block was sent in — the slot's key, or the song's if unset. */
-  const builtKeyOf = (block: (typeof songBlocks)[number]) =>
-    block.playKey || block.writtenKey || '';
-
   const pageHasChords = useMemo(
     () => songBlocks.some((b) => b.sections.some((sec) => hasChords(sec.lyrics))),
     [songBlocks],
@@ -79,10 +76,11 @@ export function SharedPage() {
    */
   const builtKeys = useMemo(
     () => [...new Set(songBlocks.map(builtKeyOf).filter(Boolean))],
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [songBlocks],
   );
   const singleKey = builtKeys.length === 1 ? builtKeys[0] : '';
+  const subtitle = `${songBlocks.length} ${songBlocks.length === 1 ? 'song' : 'songs'}` +
+    (singleKey ? ` · key of ${displayKey(singleKey, offset)}` : '');
   // Redundant only when the bar is on the page and naming this key. A song with
   // no chords has no bar, and its key still has to be written down somewhere.
   const keyNamedByBar = pageHasChords ? singleKey : '';
@@ -171,32 +169,10 @@ export function SharedPage() {
     }
   };
 
-  const exportLineup = async () => {
+  const exportLineup = () => {
     if (!lineup || songBlocks.length === 0) return;
-    const formatted = [
-      lineup.name,
-      '',
-      ...songBlocks.map((block, idx) => {
-        const body = block.sections
-          .map((sec) => `${sec.partLabel}\n${viewLyrics(block, sec, sec.lyrics).trim()}`)
-          .join('\n\n');
-        const keyLabel = displayKey(builtKeyOf(block), offset);
-        const heading = keyLabel
-          ? `${idx + 1}. ${block.songTitle} — key of ${keyLabel}`
-          : `${idx + 1}. ${block.songTitle}`;
-        return `${heading}\n\n${body}`;
-      }),
-    ].join('\n\n');
-
-    const blob = new Blob([formatted], { type: 'text/plain' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${lineup.name.replace(/[^a-z0-9]/gi, '_') || 'lineup'}.txt`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    const text = formatLineupText(lineup.name, songBlocks, { subtitle, showChords, offset, sectionOffsets });
+    downloadLineupText(lineup.name, text);
     showToast('Lineup exported', 'success');
   };
 
@@ -265,10 +241,7 @@ export function SharedPage() {
           <div className="stack">
             <div className="stack-xs">
               <h1 className="detail-title">{lineup.name}</h1>
-              <span className="tiny">
-                {songBlocks.length} {songBlocks.length === 1 ? 'song' : 'songs'}
-                {singleKey ? ` · key of ${displayKey(singleKey, offset)}` : ''}
-              </span>
+              <span className="tiny">{subtitle}</span>
             </div>
 
             {pageHasChords && (
@@ -308,21 +281,16 @@ export function SharedPage() {
 
                     <div className="song-group-sections">
                       {block.sections.map((sec) => {
-                        const sectionEffective =
-                          sectionOffsets.get(sec.key) ?? offset;
+                        const sectionEffective = sectionOffsets.get(sec.key) ?? offset;
+                        const label = sectionLabelOf(block, sec);
                         return (
                           <div key={sec.key} className="song-section">
-                            {!(
-                              block.sections.length === 1 &&
-                              sec.partLabel.toLowerCase() === 'part'
-                            ) && (
+                            {label && (
                               <div
                                 className="row-between"
                                 style={{ gap: 8, flexWrap: 'wrap' }}
                               >
-                                <div className="song-section-label">
-                                  {sec.partLabel}
-                                </div>
+                                <div className="song-section-label">{label}</div>
                                 {hasChords(sec.lyrics) && (
                                   <div className="section-key-control">
                                     <button
